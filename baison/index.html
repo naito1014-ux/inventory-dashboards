@@ -628,6 +628,10 @@ body{font-family:'Noto Sans JP',sans-serif;background:#faf8f4;color:#2c2418}
 .sb{padding:3px 9px;border-radius:5px;font-size:10px;font-weight:500;cursor:pointer}
 .son{border:1px solid #8b6914;background:rgba(139,105,20,0.12);color:#8b6914}
 .sof{border:1px solid rgba(44,36,24,0.12);background:transparent;color:#9a8e7e}
+.snp{margin-top:8px;padding:8px 10px;border:1px solid rgba(44,36,24,0.12);border-radius:8px;background:rgba(255,255,255,0.5);display:flex;flex-direction:column;gap:6px}
+.snp-row{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.snp-y{font-size:10px;color:#9a8e7e;font-weight:600;min-width:44px}
+.snp-days{border-top:1px dashed rgba(44,36,24,0.15);padding-top:6px}
 .tw{overflow-x:auto;border-radius:10px;border:1px solid rgba(44,36,24,0.12)}
 table{border-collapse:collapse;font-size:11px;width:100%}
 th,td{padding:5px 6px;white-space:nowrap;border-bottom:1px solid rgba(44,36,24,0.12)}
@@ -696,6 +700,167 @@ function generateDemoData() {
   var prevWeek = makeSnap(1002, "2026-04-26", 2026, 0.9, 3);
   var current = makeSnap(1003, "2026-05-03", 2026, 1.0, 2);
   return [prevYear, prevWeek, current];
+}
+
+// ═══ 取込日セレクタ ═══
+// 通常の取込が SNAP_FLAT_MAX 件以下なら従来どおり全件を並べ、超えたら「最新・1週前」＋「過去の取込日」（年→月→日）に切り替える
+var SNAP_FLAT_MAX = 10;
+var SNAP_WEEK_TOL = 3; // 「1週前」は最新の7日前±3日以内で最も近い取込
+
+// 前年同日対比の参照先: 選択中の取込日の52週前から±10日以内で最も近い前年（または過去データ）のスナップショット
+function findYoySnap(cur, allSnaps) {
+  if (!cur) return null;
+  var curImport = new Date(cur.importDate);
+  var target52w = new Date(curImport.getTime() - 52 * 7 * 24 * 60 * 60 * 1000);
+  var allPast = (allSnaps || []).filter(function(s) { return s.year === cur.year - 1 || (s.isLegacy && s.importDate < cur.importDate); });
+  var bestSnap = null, bestDist = Infinity;
+  allPast.forEach(function(s) {
+    var dist = Math.abs(new Date(s.importDate).getTime() - target52w.getTime()) / 86400000;
+    if (dist <= 10 && dist < bestDist) { bestDist = dist; bestSnap = s; }
+  });
+  return bestSnap;
+}
+
+function snapYmd(s) { var b = rrImportBase(s && s.importDate); return b ? rrYmd(b) : String((s && s.importDate) || "").slice(0, 10); }
+
+function confirmDeleteSnap(s) {
+  var lines = [
+    "この取込データを削除します。",
+    "",
+    "取込日: " + snapYmd(s) + (s.isLegacy ? "（📂 過去データ）" : ""),
+    "室タイプ: " + ((s.rooms || []).length) + "件",
+    "料金グループ: " + ((s.priceEntries || []).length) + "件",
+    "宿泊日: " + ((s.dates || []).length) + "日分",
+    "",
+    "削除すると元に戻せません。TLリンカーン・手間いらずは約半年前までしか遡れないため、取り直せないことがあります。",
+    "本当に削除しますか？"
+  ];
+  return window.confirm(lines.join("\n"));
+}
+
+function SnapBar(props) {
+  var snaps = props.snaps, selIdx = props.selIdx, setSelIdx = props.setSelIdx, onDelete = props.onDelete;
+  var cur = selIdx !== null && snaps[selIdx] ? snaps[selIdx] : null;
+  var normalIdx = [], legacyIdx = [];
+  snaps.forEach(function(s, i) { (s.isLegacy ? legacyIdx : normalIdx).push(i); });
+  var latestIdx = normalIdx.length ? normalIdx[normalIdx.length - 1] : (snaps.length ? snaps.length - 1 : null);
+  var flat = normalIdx.length <= SNAP_FLAT_MAX;
+  var yoy = findYoySnap(cur, snaps);
+
+  var [open, setOpen] = useState(false);
+  var [pickMonth, setPickMonth] = useState(null);
+
+  var delBtn = cur ? (
+    <button title="この取込を削除" onClick={function() { if (confirmDeleteSnap(cur)) onDelete(selIdx); }} style={{ background: "none", border: "none", color: "#9a8e7e", cursor: "pointer", fontSize: 9, padding: 2, opacity: 0.6 }}>✕</button>
+  ) : null;
+
+  function dayBtn(i, label, withDel) {
+    var s = snaps[i];
+    var on = selIdx === i;
+    return (
+      <span key={s.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+        <button className={"sb " + (on ? "son" : "sof")} onClick={function() { setSelIdx(i); }} style={s.isLegacy && !on ? { color: "#8b6914" } : undefined}>{s.isLegacy ? "📂 " : ""}{label}</button>
+        {on && withDel && delBtn}
+      </span>
+    );
+  }
+
+  var yoyNote = cur ? (
+    <span style={{ fontSize: 10, color: "#9a8e7e", marginLeft: 6 }} title="前年同日対比が参照しているスナップショット（選択中の取込日の52週前±10日以内で最も近いもの）">
+      前年対比の参照先: {yoy ? <b style={{ color: "#8b6914", fontWeight: 600 }}>{snapYmd(yoy)}{yoy.isLegacy ? " 📂" : ""}</b> : "該当なし"}
+    </span>
+  ) : null;
+
+  if (flat) {
+    var flatIdx = normalIdx.concat(legacyIdx);
+    return (
+      <div className="sbar">
+        <span style={{ fontSize: 11, color: "#9a8e7e" }}>取込:</span>
+        {flatIdx.map(function(i) { return dayBtn(i, snapYmd(snaps[i]), true); })}
+        {yoyNote}
+      </div>
+    );
+  }
+
+  // 1週前: 最新の7日前に最も近い通常取込（±SNAP_WEEK_TOL日以内）
+  var weekIdx = null;
+  if (latestIdx !== null) {
+    var lb = rrImportBase(snaps[latestIdx].importDate);
+    var best = Infinity;
+    normalIdx.forEach(function(i) {
+      if (i === latestIdx || !lb) return;
+      var b = rrImportBase(snaps[i].importDate);
+      if (!b) return;
+      var dist = Math.abs(Math.round((lb.getTime() - b.getTime()) / 86400000) - 7);
+      if (dist <= SNAP_WEEK_TOL && dist < best) { best = dist; weekIdx = i; }
+    });
+  }
+
+  // 年 → 月 → 日
+  var years = {};
+  snaps.forEach(function(s, i) {
+    var ymd = snapYmd(s); var y = ymd.slice(0, 4), m = ymd.slice(0, 7);
+    if (!years[y]) years[y] = {};
+    if (!years[y][m]) years[y][m] = [];
+    years[y][m].push(i);
+  });
+  var yearKeys = Object.keys(years).sort().reverse();
+  var curMonth = cur ? snapYmd(cur).slice(0, 7) : null;
+  var shownMonth = pickMonth || curMonth;
+  var shownDays = shownMonth && years[shownMonth.slice(0, 4)] ? (years[shownMonth.slice(0, 4)][shownMonth] || []) : [];
+  var selIsQuick = selIdx === latestIdx || selIdx === weekIdx;
+
+  function quickBtn(i, label) {
+    var on = selIdx === i;
+    return <button key={"q" + i} className={"sb " + (on ? "son" : "sof")} onClick={function() { setSelIdx(i); }}>{label} <span style={{ opacity: 0.75 }}>{snapYmd(snaps[i])}</span></button>;
+  }
+
+  return (
+    <div>
+      <div className="sbar">
+        <span style={{ fontSize: 11, color: "#9a8e7e" }}>取込:</span>
+        {latestIdx !== null && quickBtn(latestIdx, "最新")}
+        {weekIdx !== null && quickBtn(weekIdx, "1週前")}
+        <button className={"sb " + (open ? "son" : "sof")} onClick={function() { setOpen(!open); if (!open) setPickMonth(null); }}>過去の取込日 {open ? "▴" : "▾"}</button>
+        {cur && (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 2, marginLeft: 6, fontSize: 10, color: selIsQuick ? "#9a8e7e" : "#8b6914" }}>
+            選択中: <b style={{ fontWeight: 600, padding: selIsQuick ? 0 : "1px 6px", borderRadius: 4, background: selIsQuick ? "transparent" : "rgba(139,105,20,0.12)" }}>{cur.isLegacy ? "📂 " : ""}{snapYmd(cur)}</b>
+            {delBtn}
+          </span>
+        )}
+        {yoyNote}
+      </div>
+      {open && (
+        <div className="snp">
+          {yearKeys.map(function(y) {
+            var months = Object.keys(years[y]).sort();
+            return (
+              <div key={y} className="snp-row">
+                <span className="snp-y">{y}年</span>
+                {months.map(function(m) {
+                  var idxs = years[y][m];
+                  var hasLegacy = idxs.some(function(i) { return snaps[i].isLegacy; });
+                  var on = m === shownMonth;
+                  var hasSel = idxs.indexOf(selIdx) !== -1;
+                  return (
+                    <button key={m} className={"sb " + (on ? "son" : "sof")} onClick={function() { setPickMonth(m); }} style={hasSel && !on ? { borderColor: "#8b6914" } : undefined}>
+                      {hasLegacy ? "📂" : ""}{parseInt(m.slice(5), 10)}月<span style={{ opacity: 0.6, marginLeft: 3 }}>{idxs.length}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+          {shownDays.length > 0 && (
+            <div className="snp-row snp-days">
+              <span className="snp-y">{shownMonth.slice(0, 4)}年{parseInt(shownMonth.slice(5), 10)}月</span>
+              {shownDays.map(function(i) { var ymd = snapYmd(snaps[i]); return dayBtn(i, ymd.slice(5, 7) + "/" + ymd.slice(8, 10)); })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function App() {
@@ -852,7 +1017,12 @@ function App() {
   };
 
   var cur = selIdx !== null && snaps[selIdx] ? snaps[selIdx] : null;
-  var prevSnaps = useMemo(function() { return cur ? snaps.filter(function(_, i) { return i !== selIdx; }).slice(-5) : []; }, [cur, snaps, selIdx]);
+  // 週間比較の相手は「選択中の取込日より前で最も近いもの」。通常取込と過去データ（月次・手動）は混ぜない
+  // （以前は「選択中以外の末尾5件」で、古い日を選ぶと最新＝未来の取込と比較していた）
+  // 過去データは月1件程度の手動取込なので週間比較の相手にしない（過去データ選択中は週間比較なし）
+  // 見出しの「最新」は最新の通常取込を選んでいるときだけ付ける
+  var isLatestSel = (function() { if (!cur || cur.isLegacy) return false; for (var k = snaps.length - 1; k >= 0; k--) { if (!snaps[k].isLegacy) return k === selIdx; } return false; })();
+  var prevSnaps = useMemo(function() { if (!cur || cur.isLegacy) return []; return snaps.filter(function(s, i) { return i < selIdx && !s.isLegacy; }).slice(-5); }, [cur, snaps, selIdx]);
 
   var toggleRoom = function(n) { setExpanded(function(p) { var s = new Set(p); if (s.has(n)) s.delete(n); else s.add(n); return s; }); };
   var expandAll = function() { if (cur) setExpanded(new Set(cur.rooms.map(function(r) { return r.name; }))); };
@@ -861,11 +1031,16 @@ function App() {
   var delSnap = async function(i) {
     var ns = snaps.filter(function(_, j) { return j !== i; });
     setSnaps(ns);
-    if (selIdx >= ns.length) setSelIdx(Math.max(0, ns.length - 1));
+    // 削除後は最新の通常取込を選ぶ
+    var ni = ns.length ? ns.length - 1 : null;
+    for (var k = ns.length - 1; k >= 0; k--) { if (!ns[k].isLegacy) { ni = k; break; } }
+    setSelIdx(ni);
     await save(ns);
   };
 
   var resetAll = async function() {
+    var nNormal = snaps.filter(function(s) { return !s.isLegacy; }).length;
+    if (!window.confirm("保存されている取込データを全件削除します。\n\n通常の取込: " + nNormal + "件\n過去データ: " + (snaps.length - nNormal) + "件\n\n削除すると元に戻せません。TLリンカーン・手間いらずは約半年前までしか遡れないため、取り直せないことがあります。\n本当に全件削除しますか？")) return;
     try { await window.storage.delete("inventory-baison"); } catch(e) {}
     try { await window.storage.set("inventory-baison", JSON.stringify([])); } catch(e) {}
     setSnaps([]); setSelIdx(null); setDemoMode(false);
@@ -888,9 +1063,9 @@ function App() {
   if (!cur) {
     content = React.createElement(EmptyState, null);
   } else if (tab === "inventory") {
-    content = React.createElement(InventoryTab, { cur: cur, prevSnaps: prevSnaps, allSnaps: snaps, expanded: expanded, toggle: toggleRoom, expandAll: expandAll, collapseAll: collapseAll });
+    content = React.createElement(InventoryTab, { cur: cur, isLatest: isLatestSel, prevSnaps: prevSnaps, allSnaps: snaps, expanded: expanded, toggle: toggleRoom, expandAll: expandAll, collapseAll: collapseAll });
   } else if (tab === "rate") {
-    content = React.createElement(RateTab, { cur: cur, prevSnaps: prevSnaps, allSnaps: snaps });
+    content = React.createElement(RateTab, { cur: cur, isLatest: isLatestSel, prevSnaps: prevSnaps, allSnaps: snaps });
   } else {
     content = React.createElement(SummaryTab, { cur: cur, snaps: snaps });
   }
@@ -917,28 +1092,12 @@ function App() {
             {snaps.length > 0 && <button className="btn bg2" onClick={resetAll}>リセット</button>}
           </div>
         </div>
-        {snaps.length > 0 && (
-          <div className="sbar">
-            <span style={{ fontSize: 11, color: "#9a8e7e" }}>取込:</span>
-            {snaps.filter(function(s) { return !s.isLegacy; }).map(function(s, i) {
-              var realIdx = snaps.indexOf(s);
-              return (
-                <span key={s.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-                  <button className={"sb " + (selIdx === realIdx ? "son" : "sof")} onClick={function() { setSelIdx(realIdx); }}>{s.importDate}</button>
-                  <button onClick={function() { delSnap(realIdx); }} style={{ background: "none", border: "none", color: "#9a8e7e", cursor: "pointer", fontSize: 9, padding: 2, opacity: 0.4 }}>✕</button>
-                </span>
-              );
-            })}
-            {snaps.some(function(s) { return s.isLegacy; }) && (
-              <span style={{ fontSize: 10, color: "#8b6914", marginLeft: 6 }}>📂 過去{snaps.filter(function(s) { return s.isLegacy; }).length}件</span>
-            )}
-          </div>
-        )}
+        {snaps.length > 0 && <SnapBar snaps={snaps} selIdx={selIdx} setSelIdx={setSelIdx} onDelete={delSnap} />}
         {cur && (
           <div className="tabs">
             <button className={"tab " + (tab === "inventory" ? "ton" : "tof")} onClick={function() { setTab("inventory"); }}>在庫状況</button>
             <button className={"tab " + (tab === "rate" ? "ton" : "tof")} onClick={function() { setTab("rate"); }}>レート・料金</button>
-            <button className={"tab " + (tab === "summary" ? "ton" : "tof")} onClick={function() { setTab("summary"); }}>サマリー</button>
+            <button className={"tab " + (tab === "summary" ? "ton" : "tof")} onClick={function() { setTab("summary"); }}>レート案（開発中）</button>
           </div>
         )}
       </div>
@@ -1007,25 +1166,8 @@ function InventoryTab(props) {
   var currentYearSnaps = prevSnaps.filter(function(s) { return s.year === cur.year; });
   var lastPrev = currentYearSnaps.length > 0 ? currentYearSnaps[currentYearSnaps.length - 1] : null;
 
-  // Find best YoY snapshot: look for previous year data with import date within ±10 days of 52 weeks ago from current import date
-  var yoySnap = null;
-  (function findYoY() {
-    var curImport = new Date(cur.importDate);
-    var target52w = new Date(curImport.getTime() - 52 * 7 * 24 * 60 * 60 * 1000);
-    var allPast = allSnaps.filter(function(s) { return s.year === cur.year - 1 || (s.isLegacy && s.importDate < cur.importDate); });
-    if (allPast.length === 0) return;
-    var bestSnap = null;
-    var bestDist = Infinity;
-    allPast.forEach(function(s) {
-      var sDate = new Date(s.importDate);
-      var daysDist = Math.abs(sDate.getTime() - target52w.getTime()) / (24 * 60 * 60 * 1000);
-      if (daysDist <= 10 && daysDist < bestDist) {
-        bestDist = daysDist;
-        bestSnap = s;
-      }
-    });
-    yoySnap = bestSnap;
-  })();
+  // 前年同日対比の参照先（取込バーの「前年対比の参照先」と同じ関数）
+  var yoySnap = findYoySnap(cur, allSnaps);
 
   function getYoyDate(dateStr) {
     var pd = parseMMDD(dateStr, year);
@@ -1049,6 +1191,9 @@ function InventoryTab(props) {
       );
     });
   }
+
+  // 室タイプ別を持たないスナップショット（かららこの過去データなど rooms が空）
+  var roomsAvailable = (cur.rooms || []).length > 0;
 
   // === BLOCK 1: Latest Inventory ===
   var latestRoomRows = [];
@@ -1085,8 +1230,8 @@ function InventoryTab(props) {
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
         <div style={{ width: 4, height: 18, borderRadius: 2, background: "#8b6914" }} />
-        <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>最新在庫状況</h3>
-        <span style={{ fontSize: 10, color: "#9a8e7e" }}>({cur.importDate} 取込)</span>
+        <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>{props.isLatest ? "最新在庫状況" : "在庫状況"}</h3>
+        <span style={{ fontSize: 10, color: props.isLatest ? "#9a8e7e" : "#8b6914", fontWeight: props.isLatest ? 400 : 600 }}>({cur.isLegacy ? "📂 過去データ " : ""}{snapYmd(cur)} 取込)</span>
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
         <div style={{ display: "flex", gap: 10, fontSize: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -1095,11 +1240,16 @@ function InventoryTab(props) {
           <span><span style={{ width: 7, height: 7, borderRadius: "50%", background: "#2d7a2d", display: "inline-block", marginRight: 3 }} />50-69%</span>
           <span><span style={{ width: 7, height: 7, borderRadius: "50%", background: "#9a8e7e", display: "inline-block", marginRight: 3 }} />50%↓</span>
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+        {roomsAvailable && <div style={{ display: "flex", gap: 6 }}>
           <button className="btn bg2 bs" onClick={expandAll}>全展開</button>
           <button className="btn bg2 bs" onClick={collapseAll}>全折畿</button>
-        </div>
+        </div>}
       </div>
+      {!roomsAvailable && (
+        <div style={{ marginBottom: 8, padding: "8px 12px", borderRadius: 8, border: "1px dashed #c9a14a", background: "rgba(139,105,20,0.06)", color: "#8b6914", fontSize: 11 }}>
+          {cur.isLegacy ? "📂 " : ""}このスナップショットは施設全体の数値のみです。元の表に室タイプ別の数値がないため、室タイプ別の行は表示されません（週間比較・前年同日対比も合計行のみ）。
+        </div>
+      )}
       <div className="tw" data-sync="inv">
         <table style={{ minWidth: dates.length * 50 + 200 }}>
           <thead><tr style={{ background: "#f5f1ea" }}>
@@ -1146,7 +1296,7 @@ function InventoryTab(props) {
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
           <div style={{ width: 4, height: 18, borderRadius: 2, background: "#8b6914" }} />
           <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0, color: "#b07828" }}>週間比較</h3>
-          <span style={{ fontSize: 10, color: "#9a8e7e" }}>({lastPrev.importDate} → {cur.importDate} 販売増減)</span>
+          <span style={{ fontSize: 10, color: "#9a8e7e" }}>({snapYmd(lastPrev)} → {snapYmd(cur)} 販売増減)</span>
         </div>
         <div className="tw" data-sync="inv">
           <table style={{ minWidth: dates.length * 50 + 200 }}>
@@ -1156,7 +1306,7 @@ function InventoryTab(props) {
             </tr></thead>
             <tbody>
               <tr style={{ background: "rgba(139,105,20,0.03)" }}>
-                <td style={stickyTd({ fontSize: 10, fontWeight: 600, color: "#9a8e7e", background: "#ede8df" })}>前回 残室({lastPrev.importDate})</td>
+                <td style={stickyTd({ fontSize: 10, fontWeight: 600, color: "#9a8e7e", background: "#ede8df" })}>前回 残室({snapYmd(lastPrev)})</td>
                 {dates.map(function(d) { return <td key={d} style={cellTd({ color: "#9a8e7e", fontSize: 10 })}>{lastPrev.totRem[d] !== undefined ? lastPrev.totRem[d] : "-"}</td>; })}
               </tr>
               <tr style={{ background: "rgba(139,105,20,0.03)" }}>
@@ -1216,7 +1366,7 @@ function InventoryTab(props) {
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
           <div style={{ width: 4, height: 18, borderRadius: 2, background: "#8b6914" }} />
           <h3 style={{ fontSize: 14, fontWeight: 700, color: "#8b6914", margin: 0 }}>前年同日対比</h3>
-          <span style={{ fontSize: 10, color: "#9a8e7e" }}>({yoySnap.importDate} 取込 / 曜日合わせ: 52週前)</span>
+          <span style={{ fontSize: 10, color: "#9a8e7e" }}>({snapYmd(yoySnap)}{yoySnap.isLegacy ? " 📂" : ""} 取込 / 曜日合わせ: 52週前)</span>
         </div>
         <div className="tw" data-sync="inv">
           <table style={{ minWidth: dates.length * 50 + 200 }}>
@@ -1261,7 +1411,36 @@ function InventoryTab(props) {
     );
   }
 
-  return (<div ref={syncRef}>{block1}{block2}{block3}</div>);
+  // === 取込履歴（直近5件＋全件数）。全件へは取込バーの「過去の取込日」から ===
+  var histNormal = allSnaps.filter(function(s) { return !s.isLegacy; });
+  var histLegacyN = allSnaps.length - histNormal.length;
+  var histRecent = histNormal.slice(-5).reverse();
+  var latestNormal = histNormal.length ? histNormal[histNormal.length - 1] : null;
+  var blockHist = (
+    <div style={{ marginTop: 24 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <div style={{ width: 4, height: 18, borderRadius: 2, background: "#9a8e7e" }} />
+        <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0, color: "#6b6052" }}>取込履歴</h3>
+        <span style={{ fontSize: 10, color: "#9a8e7e" }}>直近{histRecent.length}件 ／ 全{allSnaps.length}件（通常{histNormal.length}件{histLegacyN > 0 ? "・📂 過去データ" + histLegacyN + "件" : ""}）</span>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: 6 }}>
+        {histRecent.map(function(s) {
+          var isLatest = s === latestNormal, isSel = s === cur;
+          return (
+            <div key={s.id} style={{ padding: "8px 10px", borderRadius: 7, background: isSel ? "rgba(139,105,20,0.08)" : "transparent", border: "1px solid " + (isSel ? "#c9a14a" : "rgba(44,36,24,0.12)") }}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ fontWeight: 600, fontSize: 11 }}>{snapYmd(s)}{isLatest ? " ★" : ""}</span>
+                <span style={{ fontSize: 10, color: "#9a8e7e" }}>{s.dates ? s.dates.length : 0}日</span>
+              </div>
+              <div style={{ fontSize: 9, color: "#9a8e7e", marginTop: 2 }}>{s.rooms ? s.rooms.length : 0}室タイプ / {s.priceEntries ? s.priceEntries.length : 0}料金</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return (<div ref={syncRef}>{block1}{block2}{block3}{blockHist}</div>);
 }
 
 function RateTab(props) {
@@ -1280,22 +1459,8 @@ function RateTab(props) {
   var lastPrev = currentYearSnaps.length > 0 ? currentYearSnaps[currentYearSnaps.length - 1] : null;
   var prevPrice = lastPrev ? (lastPrev.priceEntries || []) : [];
 
-  // Find YoY snap (same logic as InventoryTab: ±10日以内で最も近いもののみ)
-  var yoySnap = null;
-  (function() {
-    var curImport = new Date(cur.importDate);
-    var target52w = new Date(curImport.getTime() - 52 * 7 * 24 * 60 * 60 * 1000);
-    console.log("RateTab YoY search: curYear=" + cur.year + " curImport=" + cur.importDate + " target52w=" + target52w.toISOString().split("T")[0] + " allSnaps=" + allSnaps.length);
-    var allPast = allSnaps.filter(function(s) { return s.year === cur.year - 1 || (s.isLegacy && s.importDate < cur.importDate); });
-    console.log("RateTab YoY allPast=" + allPast.length + " details=" + allPast.map(function(s){return s.importDate+"(y"+s.year+",leg="+!!s.isLegacy+",pr="+( s.priceEntries||[]).length+")";}).join("|"));
-    if (!allPast.length) return;
-    var bestSnap = null, bestDist = Infinity;
-    allPast.forEach(function(s) {
-      var dist = Math.abs(new Date(s.importDate).getTime() - target52w.getTime()) / 86400000;
-      if (dist <= 10 && dist < bestDist) { bestDist = dist; bestSnap = s; }
-    });
-    yoySnap = bestSnap;
-  })();
+  // Find YoY snap (InventoryTab・取込バーと同じ findYoySnap)
+  var yoySnap = findYoySnap(cur, allSnaps);
   var yoyPrice = yoySnap ? (yoySnap.priceEntries || []) : [];
   console.log("RateTab YoY: snap=" + (yoySnap ? yoySnap.importDate : "none") + " yoyPrice=" + yoyPrice.length + (yoyPrice.length > 0 ? " rooms=" + yoyPrice.map(function(e){return e.roomType;}).join("|") : ""));
 
@@ -1322,14 +1487,22 @@ function RateTab(props) {
     });
   }
 
+  // 金額を持たないスナップショット（かららこの過去データはランクのみ）
+  var hasAnyPrice = entries.some(function(e) { var pr = e.prices || {}; return Object.keys(pr).some(function(p) { return Object.values(pr[p] || {}).some(function(v) { return v > 0; }); }); });
+
   // ═══ BLOCK 1: Latest Rates ═══
   var block1 = (
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
         <div style={{ width: 4, height: 18, borderRadius: 2, background: "#8b6914" }} />
-        <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>最新レート・料金</h3>
-        <span style={{ fontSize: 10, color: "#9a8e7e" }}>({cur.importDate} 取込)</span>
+        <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>{props.isLatest ? "最新レート・料金" : "レート・料金"}</h3>
+        <span style={{ fontSize: 10, color: props.isLatest ? "#9a8e7e" : "#8b6914", fontWeight: props.isLatest ? 400 : 600 }}>({cur.isLegacy ? "📂 過去データ " : ""}{snapYmd(cur)} 取込)</span>
       </div>
+      {!hasAnyPrice && (
+        <div style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 8, border: "1px dashed #c9a14a", background: "rgba(139,105,20,0.06)", color: "#8b6914", fontSize: 11 }}>
+          {cur.isLegacy ? "📂 " : ""}このスナップショットはランクのみで、金額・状態・販売室数は記録されていません。
+        </div>
+      )}
       {entries.map(function(entry, idx) {
         var dates = entry.dates || [];
         var entryPrices = entry.prices || {};
@@ -1435,7 +1608,7 @@ function RateTab(props) {
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <div style={{ width: 4, height: 18, borderRadius: 2, background: "#8b6914" }} />
             <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0, color: "#b07828" }}>週間ランク変動</h3>
-            <span style={{ fontSize: 10, color: "#9a8e7e" }}>({lastPrev.importDate} → {cur.importDate})</span>
+            <span style={{ fontSize: 10, color: "#9a8e7e" }}>({snapYmd(lastPrev)} → {snapYmd(cur)})</span>
           </div>
           <div className="tw">
             <table style={{ minWidth: sampleDates.length * 50 + 200 }}>
@@ -1521,7 +1694,7 @@ function RateTab(props) {
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <div style={{ width: 4, height: 18, borderRadius: 2, background: "#8b6914" }} />
             <h3 style={{ fontSize: 14, fontWeight: 700, color: "#8b6914", margin: 0 }}>前年同日 料金対比</h3>
-            <span style={{ fontSize: 10, color: "#9a8e7e" }}>({yoySnap.importDate} 取込 / 曜日合わせ: 52週前)</span>
+            <span style={{ fontSize: 10, color: "#9a8e7e" }}>({snapYmd(yoySnap)}{yoySnap.isLegacy ? " 📂" : ""} 取込 / 曜日合わせ: 52週前)</span>
           </div>
           <div className="tw">
             <table style={{ minWidth: sampleDates2.length * 50 + 220 }}>
@@ -1746,20 +1919,6 @@ function SummaryTab(props) {
         </div>
       </div>
       {rrCards}
-      <div className="card">
-        <h3 style={{ fontSize: 13, fontWeight: 700, marginBottom: 14 }}>取込履歴</h3>
-        {snaps.map(function(s, i) {
-          return (
-            <div key={s.id} style={{ padding: "8px 10px", borderRadius: 7, marginBottom: 6, background: i === snaps.length - 1 ? "rgba(139,105,20,0.08)" : "transparent", border: "1px solid rgba(44,36,24,0.12)" }}>
-              <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <span style={{ fontWeight: 600, fontSize: 11 }}>{s.importDate}{i === snaps.length - 1 ? " ★" : ""}</span>
-                <span style={{ fontSize: 10, color: "#9a8e7e" }}>{s.dates ? s.dates.length : 0}日</span>
-              </div>
-              <div style={{ fontSize: 9, color: "#9a8e7e", marginTop: 2 }}>{s.rooms ? s.rooms.length : 0}室タイプ / {s.priceEntries ? s.priceEntries.length : 0}料金</div>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }
