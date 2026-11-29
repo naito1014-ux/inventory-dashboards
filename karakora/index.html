@@ -1550,6 +1550,89 @@ function RateTab(props) {
   return (<div>{block1}{block2}{block3}</div>);
 }
 
+// ランクルール判定カード（承認チェック＋TL反映リストのコピー）
+// コピー形式は反映スキルが読むので変えないこと:
+//   【TL反映リスト】<施設名> <rule.name>（取込 YYYY-MM-DD）
+//   YYYY-MM-DD 現在→推奨   … 1行1日・宿泊日の昇順
+var RR_HOTEL_NAME = "和オーベルジュ 神等楽来";
+function RankRuleCard(props) {
+  var rule = props.rule, cur = props.cur, dates = cur.dates;
+  const [checked, setChecked] = useState({});
+  const [copied, setCopied] = useState("");
+  const [fallback, setFallback] = useState("");
+  var res = evalRankRule(rule, cur);
+  var list = dates.map(function(d) { return res[d]; }).filter(function(r) { return r && r.rec && r.diff !== null; });
+  var ups = list.filter(function(r) { return r.diff > 0; });
+  var downs = list.filter(function(r) { return r.diff < 0; });
+  var same = list.length - ups.length - downs.length;
+  var base = rrImportBase(cur.importDate);
+  var baseStr = base ? rrYmd(base) : String(cur.importDate || "");
+  var selected = list.filter(function(r) { return r.diff !== 0 && checked[r.date]; });
+  var toggle = function(md) { setChecked(function(prev) { var n = Object.assign({}, prev); n[md] = !n[md]; return n; }); };
+  var setAll = function(rows, on) { setChecked(function(prev) { var n = Object.assign({}, prev); rows.forEach(function(r) { n[r.date] = on; }); return n; }); };
+  var buildText = function() {
+    var rows = selected.map(function(r) { var d = rrResolveDate(r.date, cur.importDate); return { ymd: d ? rrYmd(d) : r.date, t: d ? d.getTime() : 0, r: r }; });
+    rows.sort(function(a, b) { return a.t - b.t; });
+    return ["【TL反映リスト】" + RR_HOTEL_NAME + " " + rule.name + "（取込 " + baseStr + "）"]
+      .concat(rows.map(function(x) { return x.ymd + " " + (x.r.cur || "-") + "→" + x.r.rec; })).join("\n");
+  };
+  var doCopy = function() {
+    if (!selected.length) return;
+    var text = buildText(), n = selected.length;
+    var done = function() { setFallback(""); setCopied("コピーしました（" + n + "件）"); setTimeout(function() { setCopied(""); }, 2000); };
+    var fail = function() { setFallback(text); };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fail);
+      else fail();
+    } catch (e) { fail(); }
+  };
+  var linkStyle = { fontSize: 10, fontWeight: 400, color: "#8b6914", cursor: "pointer", marginLeft: 8, textDecoration: "underline" };
+  var chip = function(r, col, bg) {
+    var on = !!checked[r.date];
+    return (
+      <label key={r.date} title={r.kind + "／残" + r.lead + "日／稼働" + r.occ + "%（" + r.sold + "/" + rule.capacity + "室）"} style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 7px 2px 4px", borderRadius: 4, background: bg, color: col, fontSize: 10, whiteSpace: "nowrap", cursor: "pointer", outline: on ? "1px solid " + col : "none" }}>
+        <input type="checkbox" checked={on} onChange={function() { toggle(r.date); }} style={{ margin: 0, width: 11, height: 11, accentColor: col, cursor: "pointer" }} />
+        {r.date}{r.kind === "平日" ? "" : "(" + r.kind.charAt(0) + ")"} {r.cur || "-"}→{r.rec}
+      </label>
+    );
+  };
+  var section = function(title, rows, col, bg) {
+    return (
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6, color: col }}>
+          {title}（{rows.length}日）
+          {rows.length > 0 && <span style={linkStyle} onClick={function() { setAll(rows, true); }}>すべて選択</span>}
+          {rows.length > 0 && <span style={linkStyle} onClick={function() { setAll(rows, false); }}>解除</span>}
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+          {rows.length > 0 ? rows.map(function(r) { return chip(r, col, bg); }) : <span style={{ color: "#9a8e7e", fontSize: 11 }}>該当なし</span>}
+        </div>
+      </div>
+    );
+  };
+  var n = selected.length;
+  return (
+    <div className="card" style={{ gridColumn: "1 / -1" }}>
+      <h3 style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>🏯 {rule.name} ランクルール判定</h3>
+      <div style={{ fontSize: 10, color: "#9a8e7e", marginBottom: 12 }}>
+        稼働率（{(rule.rooms || []).length}タイプ計 ÷ {rule.capacity}室）× リードタイム（{baseStr} 取込基準）× 平日／休前日／特日 → 推奨ランク。上げ {ups.length}日・下げ {downs.length}日・一致 {same}日。チップの(休)(特)は日区分、表示は「現在→推奨」。承認する日にチェックを入れてTL反映リストをコピー
+      </div>
+      {section("🔺 ランク上げ推奨", ups, "#c03030", "rgba(192,48,48,0.12)")}
+      {section("🔽 ランク下げ推奨", downs, "#2d7a2d", "rgba(45,122,45,0.10)")}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, borderTop: "1px solid rgba(44,36,24,0.12)", paddingTop: 12 }}>
+        <button className="btn" disabled={n === 0} onClick={doCopy} style={{ background: n === 0 ? "#e8e2d6" : "#8b6914", color: n === 0 ? "#9a8e7e" : "#fff", cursor: n === 0 ? "not-allowed" : "pointer" }}>📋 TL反映リストをコピー（{n}件）</button>
+        {copied && <span style={{ fontSize: 11, color: "#2d7a2d", fontWeight: 600 }}>{copied}</span>}
+      </div>
+      {fallback && (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 10, color: "#c03030", marginBottom: 4 }}>自動コピーできませんでした。下の枠を選択してコピーしてください。</div>
+          <textarea readOnly value={fallback} onFocus={function(e) { e.target.select(); }} rows={Math.min(12, fallback.split("\n").length + 1)} style={{ width: "100%", fontFamily: "monospace", fontSize: 11, padding: 8, border: "1px solid rgba(44,36,24,0.2)", borderRadius: 6, background: "#fffdf8", color: "#2c2418" }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SummaryTab(props) {
   var cur = props.cur, snaps = props.snaps;
   var dates = cur.dates;
@@ -1561,36 +1644,9 @@ function SummaryTab(props) {
   var rateUp = dates.filter(function(d) { var r = occRate(cur.totSold[d], cur.totRem[d]); return r !== null && r >= 85; });
   var rateDown = dates.filter(function(d) { var r = occRate(cur.totSold[d], cur.totRem[d]); return r !== null && r < 40 && r > 0; });
   var rrCards = ((RANK_RULES && RANK_RULES.rules) || []).map(function(rule) {
-    var res = evalRankRule(rule, cur);
-    var list = dates.map(function(d) { return res[d]; }).filter(function(r) { return r && r.rec && r.diff !== null; });
-    var ups = list.filter(function(r) { return r.diff > 0; });
-    var downs = list.filter(function(r) { return r.diff < 0; });
-    var same = list.length - ups.length - downs.length;
-    var chip = function(r, col, bg) {
-      return <span key={r.date} title={r.kind + "／残" + r.lead + "日／稼働" + r.occ + "%（" + r.sold + "/" + rule.capacity + "室）"} style={{ padding: "2px 7px", borderRadius: 4, background: bg, color: col, fontSize: 10, whiteSpace: "nowrap" }}>{r.date}{r.kind === "平日" ? "" : "(" + r.kind.charAt(0) + ")"} {r.cur || "-"}→{r.rec}</span>;
-    };
-    return (
-      <div key={"rr-" + rule.name} className="card" style={{ gridColumn: "1 / -1" }}>
-        <h3 style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>🏯 {rule.name} ランクルール判定</h3>
-        <div style={{ fontSize: 10, color: "#9a8e7e", marginBottom: 12 }}>
-          稼働率（{(rule.rooms || []).length}タイプ計 ÷ {rule.capacity}室）× リードタイム（{rrImportBase(cur.importDate) ? rrYmd(rrImportBase(cur.importDate)) : cur.importDate} 取込基準）× 平日／休前日／特日 → 推奨ランク。上げ {ups.length}日・下げ {downs.length}日・一致 {same}日。チップの(休)(特)は日区分、表示は「現在→推奨」
-        </div>
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6, color: "#c03030" }}>🔺 ランク上げ推奨（{ups.length}日）</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-            {ups.length > 0 ? ups.map(function(r) { return chip(r, "#c03030", "rgba(192,48,48,0.12)"); }) : <span style={{ color: "#9a8e7e", fontSize: 11 }}>該当なし</span>}
-          </div>
-        </div>
-        <div>
-          <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6, color: "#2d7a2d" }}>🔽 ランク下げ推奨（{downs.length}日）</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-            {downs.length > 0 ? downs.map(function(r) { return chip(r, "#2d7a2d", "rgba(45,122,45,0.10)"); }) : <span style={{ color: "#9a8e7e", fontSize: 11 }}>該当なし</span>}
-          </div>
-        </div>
-      </div>
-    );
+    // key に取込を含める → 取込を切り替えるとチェック状態がリセットされる
+    return <RankRuleCard key={"rr-" + rule.name + "-" + (cur.id || cur.importDate)} rule={rule} cur={cur} />;
   });
-
   return (
     <div className="grid">
       <div className="card">
