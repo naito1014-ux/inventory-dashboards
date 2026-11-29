@@ -296,6 +296,104 @@ const ensureDateFormat = function(s) {
   return s;
 };
 
+// ═══ ランクルール（部屋グループ別の推奨ランク） ═══
+// 施設ごとの rank_rules.json を generate_inventory.py が埋め込む。無い施設は null で、関連表示は出ない。
+// 判定: 稼働率（グループ販売室数 ÷ capacity）× リードタイム（取込日→宿泊日）× 日区分（平日／休前日／特日）→ 推奨ランク
+var RANK_RULES = {"_note": "松江ニューアーバン 部屋グループ別ランクルール。出典: 4. 先方へのルール共有シート（和室）。特日 = 11月全日（繁忙期）・年末年始・大規模イベント日（コンベンション500名以上）", "special_days": {"months": [11], "mmdd": ["12/30", "12/31", "01/01", "01/02"], "dates": ["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-11", "2026-12-12"], "_dates_note": "2026-12-03〜04 RubyWorld Conference(800名)／12-05〜07 土木計画学研究発表会(1,200名)／12-11〜12 医療の改善活動全国大会(600名)"}, "extra_holidays": [], "rules": [{"name": "本館和室", "rooms": ["【本館】和室ベッド4.5畳<禁煙>", "【本館】和室ベッド6畳<禁煙>"], "capacity": 19, "rank_source": {"roomType": "【本館】和室ベッド4.5畳<禁煙>", "plan": "001_スタンダード(素泊)"}, "occ_thresholds": [95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 40, 30, 20, 10, 0], "lead_bands": [91, 61, 31, 14, 7, 0], "grids": {"平日": [["R170", "P130", "O110", "M100", "L95", "K90"], ["Q150", "O110", "M100", "L95", "K90", "J85"], ["P130", "M100", "L95", "K90", "J85", "I80"], ["O110", "L95", "K90", "J85", "I80", "H75"], ["M100", "K90", "J85", "J85", "I80", "G70"], ["M100", "K90", "J85", "I80", "H75", "F65"], ["L95", "J85", "I80", "I80", "H75", "F65"], ["K90", "I80", "I80", "H75", "H75", "F65"], ["J85", "H75", "H75", "H75", "G70", "F65"], ["J85", "H75", "H75", "H75", "G70", "F65"], ["H75", "G70", "G70", "G70", "F65", "E60"], ["H75", "G70", "G70", "F65", "F65", "E60"], ["G70", "F65", "F65", "F65", "E60", "E60"], ["F65", "F65", "F65", "E60", "E60", "E60"], ["F65", "F65", "E60", "E60", "E60", "E60"]], "休前日": [["W270", "W270", "U230", "T210", "S190", "R170"], ["W270", "V250", "T210", "S190", "R170", "R170"], ["V250", "U230", "S190", "R170", "Q150", "Q150"], ["U230", "T210", "R170", "Q150", "Q150", "P130"], ["T210", "S190", "R170", "P130", "P130", "O110"], ["S190", "R170", "Q150", "P130", "P130", "N105"], ["R170", "R170", "Q150", "P130", "O110", "M100"], ["R170", "Q150", "P130", "P130", "N105", "L95"], ["Q150", "Q150", "P130", "O110", "M100", "K90"], ["Q150", "P130", "P130", "N105", "L95", "J85"], ["P130", "P130", "O110", "M100", "K90", "J85"], ["P130", "P130", "O110", "M100", "K90", "J85"], ["P130", "P130", "N105", "L95", "J85", "H75"], ["P130", "O110", "M100", "L95", "J85", "H75"], ["P130", "N105", "M100", "L95", "J85", "H75"]], "特日": [["W270", "W270", "W270", "V250", "U230", "U230"], ["W270", "W270", "W270", "V250", "U230", "U230"], ["W270", "W270", "W270", "U230", "U230", "T210"], ["W270", "W270", "W270", "U230", "T210", "S190"], ["W270", "W270", "W270", "U230", "S190", "R170"], ["W270", "W270", "W270", "U230", "S190", "Q150"], ["W270", "W270", "W270", "T210", "R170", "P130"], ["W270", "W270", "W270", "T210", "Q150", "O110"], ["W270", "W270", "W270", "R170", "P130", "N105"], ["W270", "W270", "W270", "Q150", "O110", "N105"], ["W270", "W270", "W270", "P130", "N105", "M100"], ["W270", "W270", "U230", "P130", "N105", "M100"], ["W270", "W270", "T210", "O110", "N105", "L95"], ["V250", "U230", "R170", "O110", "M100", "L95"], ["V250", "T210", "Q150", "O110", "M100", "K90"]]}}]};
+var JP_HOLIDAYS = [
+  "2025-01-01","2025-01-13","2025-02-11","2025-02-23","2025-02-24","2025-03-20","2025-04-29","2025-05-03","2025-05-04","2025-05-05","2025-05-06","2025-07-21","2025-08-11","2025-09-15","2025-09-23","2025-10-13","2025-11-03","2025-11-23","2025-11-24",
+  "2026-01-01","2026-01-12","2026-02-11","2026-02-23","2026-03-20","2026-04-29","2026-05-03","2026-05-04","2026-05-05","2026-05-06","2026-07-20","2026-08-11","2026-09-21","2026-09-22","2026-09-23","2026-10-12","2026-11-03","2026-11-23",
+  "2027-01-01","2027-01-11","2027-02-11","2027-02-23","2027-03-21","2027-03-22","2027-04-29","2027-05-03","2027-05-04","2027-05-05","2027-07-19","2027-08-11","2027-09-20","2027-09-23","2027-10-11","2027-11-03","2027-11-23",
+  "2028-01-01","2028-01-10","2028-02-11","2028-02-23","2028-03-20","2028-04-29","2028-05-03","2028-05-04","2028-05-05","2028-07-17","2028-08-11","2028-09-18","2028-09-22","2028-10-09","2028-11-03","2028-11-23"
+];
+var rrYmd = function(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+var rrAddDays = function(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); };
+var rrHolidaySet = (function() {
+  var s = {};
+  JP_HOLIDAYS.concat((RANK_RULES && RANK_RULES.extra_holidays) || []).forEach(function(x) { s[x] = true; });
+  return s;
+})();
+function rrIsHoliday(d) { return !!rrHolidaySet[rrYmd(d)]; }
+function rrIsOff(d) { var w = d.getDay(); return w === 0 || w === 6 || rrIsHoliday(d); }
+function rrOffRunLen(d) {
+  if (!rrIsOff(d)) return 0;
+  var n = 1, x = rrAddDays(d, -1);
+  while (rrIsOff(x)) { n++; x = rrAddDays(x, -1); }
+  x = rrAddDays(d, 1);
+  while (rrIsOff(x)) { n++; x = rrAddDays(x, 1); }
+  return n;
+}
+// 取込日を基準に MM/DD を実日付へ（取込日の7日前〜約13ヶ月後の範囲で年を決める）
+function rrResolveDate(mmdd, importDate) {
+  var full = String(mmdd || "").match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (full) return new Date(+full[1], +full[2] - 1, +full[3]);
+  var m = String(mmdd || "").match(/^(\d{1,2})\/(\d{1,2})$/);
+  var b = String(importDate || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m || !b) return null;
+  var base = new Date(+b[1], +b[2] - 1, +b[3]);
+  for (var y = base.getFullYear() - 1; y <= base.getFullYear() + 1; y++) {
+    var d = new Date(y, +m[1] - 1, +m[2]);
+    var diff = (d - base) / 86400000;
+    if (diff >= -7 && diff < 400) return d;
+  }
+  return null;
+}
+// 日区分: 特日（指定月・指定月日・指定日） > 休前日（土曜／3連休以上の祝前日・連休中日） > 平日
+// 飛び石の祝日（連休が3日未満）の前日は平日のまま
+function rrDayKind(d) {
+  var sp = (RANK_RULES && RANK_RULES.special_days) || {};
+  var mmdd = String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0");
+  if ((sp.months || []).indexOf(d.getMonth() + 1) !== -1) return "特日";
+  if ((sp.mmdd || []).indexOf(mmdd) !== -1) return "特日";
+  if ((sp.dates || []).indexOf(rrYmd(d)) !== -1) return "特日";
+  if (d.getDay() === 6) return "休前日";
+  var next = rrAddDays(d, 1);
+  if (rrIsOff(next) && rrOffRunLen(next) >= 3 && (rrIsHoliday(next) || rrIsOff(d))) return "休前日";
+  return "平日";
+}
+var rrRankNum = function(r) { var n = parseInt(String(r || "").substring(1)); return isNaN(n) ? null : n; };
+function rrRecommend(rule, kind, occPct, lead) {
+  var grid = (rule.grids || {})[kind];
+  if (!grid) return null;
+  var bands = rule.lead_bands || [91, 61, 31, 14, 7, 0];
+  var li = bands.length - 1;
+  for (var i = 0; i < bands.length; i++) { if (lead >= bands[i]) { li = i; break; } }
+  var th = rule.occ_thresholds || [95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 40, 30, 20, 10, 0];
+  var ri = th.length - 1;
+  for (var j = 0; j < th.length; j++) { if (occPct >= th[j] - 1e-9) { ri = j; break; } }
+  return (grid[ri] || [])[li] || null;
+}
+// スナップショット1件にルールを当てて、日付ごとの判定を返す
+function evalRankRule(rule, snap) {
+  var out = {};
+  if (!rule || !snap || !snap.importDate) return out;
+  var bm = String(snap.importDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!bm) return out;
+  var base = new Date(+bm[1], +bm[2] - 1, +bm[3]);
+  var rooms = (snap.rooms || []).filter(function(r) { return (rule.rooms || []).some(function(n) { return roomMatch(n, r.name); }); });
+  var src = rule.rank_source || {};
+  var rankEntry = (snap.priceEntries || []).find(function(e) { return roomMatch(e.roomType, src.roomType) && planMatch(e.plan, src.plan); })
+    || (snap.priceEntries || []).find(function(e) { return (rule.rooms || []).some(function(n) { return roomMatch(n, e.roomType); }); });
+  (snap.dates || []).forEach(function(md) {
+    var d = rrResolveDate(md, snap.importDate);
+    if (!d) return;
+    var lead = Math.round((d - base) / 86400000);
+    if (lead < 0) return;
+    var sold = 0;
+    rooms.forEach(function(r) { sold += parseInt(r.sold[md]) || 0; });
+    var occ = rule.capacity ? sold / rule.capacity * 100 : 0;
+    var kind = rrDayKind(d);
+    var rec = rrRecommend(rule, kind, occ, lead);
+    var curRank = rankEntry && rankEntry.rank ? (rankEntry.rank[md] || "") : "";
+    var a = rrRankNum(rec), c = rrRankNum(curRank);
+    out[md] = { date: md, kind: kind, lead: lead, sold: sold, occ: Math.round(occ), cur: curRank, rec: rec, diff: (a !== null && c !== null) ? a - c : null };
+  });
+  return out;
+}
+function rrRulesForRoom(roomType) {
+  return ((RANK_RULES && RANK_RULES.rules) || []).filter(function(rule) { return (rule.rooms || []).some(function(n) { return roomMatch(n, roomType); }); });
+}
+
 const getDow = (y, m, d) => ["日","月","火","水","木","金","土"][new Date(y, m-1, d).getDay()];
 const isWe = (y, m, d) => { const w = new Date(y, m-1, d).getDay(); return w === 0 || w === 6; };
 
@@ -1266,6 +1364,21 @@ function RateTab(props) {
                     <td style={stickyTd({ fontWeight: 600, fontSize: 10 })}>ランク</td>
                     {dates.map(function(d) { return <td key={d} style={cellTd({ fontWeight: 700, fontSize: 10, color: rankColor(entryRank[d]) })}>{entryRank[d] || "-"}</td>; })}
                   </tr>
+                  {rrRulesForRoom(entry.roomType).map(function(rule) {
+                    var res = evalRankRule(rule, cur);
+                    return (
+                      <tr key={"rr-" + rule.name}>
+                        <td style={stickyTd({ fontWeight: 600, fontSize: 10, color: "#b07828" })}>推奨（{rule.name}）</td>
+                        {dates.map(function(d) {
+                          var r = res[d];
+                          if (!r || !r.rec) return <td key={d} style={cellTd({ fontSize: 10, color: "#9a8e7e" })}>-</td>;
+                          var col = r.diff > 0 ? "#c03030" : r.diff < 0 ? "#2d7a2d" : "#9a8e7e";
+                          var mark = r.diff > 0 ? "↑" : r.diff < 0 ? "↓" : "";
+                          return <td key={d} title={r.kind + "／残" + r.lead + "日／稼働" + r.occ + "%（" + r.sold + "/" + rule.capacity + "室）"} style={cellTd({ fontWeight: 700, fontSize: 10, color: col })}>{mark}{r.rec}</td>;
+                        })}
+                      </tr>
+                    );
+                  })}
                   <tr>
                     <td style={stickyTd({ fontWeight: 600, fontSize: 10 })}>販売室数</td>
                     {dates.map(function(d) { return <td key={d} style={cellTd({ color: "#8b6914", fontSize: 10 })}>{entrySold[d] !== undefined ? entrySold[d] : "-"}</td>; })}
@@ -1442,6 +1555,36 @@ function SummaryTab(props) {
   var roomRank = cur.rooms.filter(function(r) { return Object.values(r.rem).some(function(v) { return v !== 0 && v !== "止"; }) || Object.values(r.sold).some(function(v) { return v !== 0; }); }).map(function(r) { var sold = 0, rem = 0; dates.forEach(function(d) { if (typeof r.rem[d] === "number") rem += r.rem[d]; sold += r.sold[d] || 0; }); return { name: r.name, occ: occRate(sold, rem) || 0 }; }).sort(function(a, b) { return b.occ - a.occ; });
   var rateUp = dates.filter(function(d) { var r = occRate(cur.totSold[d], cur.totRem[d]); return r !== null && r >= 85; });
   var rateDown = dates.filter(function(d) { var r = occRate(cur.totSold[d], cur.totRem[d]); return r !== null && r < 40 && r > 0; });
+  var rrCards = ((RANK_RULES && RANK_RULES.rules) || []).map(function(rule) {
+    var res = evalRankRule(rule, cur);
+    var list = dates.map(function(d) { return res[d]; }).filter(function(r) { return r && r.rec && r.diff !== null; });
+    var ups = list.filter(function(r) { return r.diff > 0; });
+    var downs = list.filter(function(r) { return r.diff < 0; });
+    var same = list.length - ups.length - downs.length;
+    var chip = function(r, col, bg) {
+      return <span key={r.date} title={r.kind + "／残" + r.lead + "日／稼働" + r.occ + "%（" + r.sold + "/" + rule.capacity + "室）"} style={{ padding: "2px 7px", borderRadius: 4, background: bg, color: col, fontSize: 10, whiteSpace: "nowrap" }}>{r.date}{r.kind === "平日" ? "" : "(" + r.kind.charAt(0) + ")"} {r.cur || "-"}→{r.rec}</span>;
+    };
+    return (
+      <div key={"rr-" + rule.name} className="card" style={{ gridColumn: "1 / -1" }}>
+        <h3 style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>🏯 {rule.name} ランクルール判定</h3>
+        <div style={{ fontSize: 10, color: "#9a8e7e", marginBottom: 12 }}>
+          稼働率（{(rule.rooms || []).length}タイプ計 ÷ {rule.capacity}室）× リードタイム（{cur.importDate} 取込基準）× 平日／休前日／特日 → 推奨ランク。上げ {ups.length}日・下げ {downs.length}日・一致 {same}日。チップの(休)(特)は日区分、表示は「現在→推奨」
+        </div>
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6, color: "#c03030" }}>🔺 ランク上げ推奨（{ups.length}日）</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+            {ups.length > 0 ? ups.map(function(r) { return chip(r, "#c03030", "rgba(192,48,48,0.12)"); }) : <span style={{ color: "#9a8e7e", fontSize: 11 }}>該当なし</span>}
+          </div>
+        </div>
+        <div>
+          <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6, color: "#2d7a2d" }}>🔽 ランク下げ推奨（{downs.length}日）</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+            {downs.length > 0 ? downs.map(function(r) { return chip(r, "#2d7a2d", "rgba(45,122,45,0.10)"); }) : <span style={{ color: "#9a8e7e", fontSize: 11 }}>該当なし</span>}
+          </div>
+        </div>
+      </div>
+    );
+  });
 
   return (
     <div className="grid">
@@ -1491,6 +1634,7 @@ function SummaryTab(props) {
           </div>
         </div>
       </div>
+      {rrCards}
       <div className="card">
         <h3 style={{ fontSize: 13, fontWeight: 700, marginBottom: 14 }}>取込履歴</h3>
         {snaps.map(function(s, i) {
