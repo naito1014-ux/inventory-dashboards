@@ -324,14 +324,27 @@ function rrOffRunLen(d) {
   while (rrIsOff(x)) { n++; x = rrAddDays(x, 1); }
   return n;
 }
+// 取込日を日本時間の日付（ローカル0時の Date）にする。
+// 時刻付きISO（例 "2026-11-21T15:00:00.000Z" = JST 11/22）は +9時間して日付を取る。日付だけの文字列はそのまま
+function rrImportBase(importDate) {
+  var s = String(importDate || "");
+  if (/T\d{2}:\d{2}/.test(s)) {
+    var t = new Date(s);
+    if (!isNaN(t)) {
+      var j = new Date(t.getTime() + 9 * 3600000);
+      return new Date(j.getUTCFullYear(), j.getUTCMonth(), j.getUTCDate());
+    }
+  }
+  var b = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return b ? new Date(+b[1], +b[2] - 1, +b[3]) : null;
+}
 // 取込日を基準に MM/DD を実日付へ（取込日の7日前〜約13ヶ月後の範囲で年を決める）
 function rrResolveDate(mmdd, importDate) {
   var full = String(mmdd || "").match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (full) return new Date(+full[1], +full[2] - 1, +full[3]);
   var m = String(mmdd || "").match(/^(\d{1,2})\/(\d{1,2})$/);
-  var b = String(importDate || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m || !b) return null;
-  var base = new Date(+b[1], +b[2] - 1, +b[3]);
+  var base = rrImportBase(importDate);
+  if (!m || !base) return null;
   for (var y = base.getFullYear() - 1; y <= base.getFullYear() + 1; y++) {
     var d = new Date(y, +m[1] - 1, +m[2]);
     var diff = (d - base) / 86400000;
@@ -368,9 +381,8 @@ function rrRecommend(rule, kind, occPct, lead) {
 function evalRankRule(rule, snap) {
   var out = {};
   if (!rule || !snap || !snap.importDate) return out;
-  var bm = String(snap.importDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!bm) return out;
-  var base = new Date(+bm[1], +bm[2] - 1, +bm[3]);
+  var base = rrImportBase(snap.importDate);
+  if (!base) return out;
   var rooms = (snap.rooms || []).filter(function(r) { return (rule.rooms || []).some(function(n) { return roomMatch(n, r.name); }); });
   var src = rule.rank_source || {};
   var rankEntry = (snap.priceEntries || []).find(function(e) { return roomMatch(e.roomType, src.roomType) && planMatch(e.plan, src.plan); })
@@ -1569,7 +1581,7 @@ function SummaryTab(props) {
       <div key={"rr-" + rule.name} className="card" style={{ gridColumn: "1 / -1" }}>
         <h3 style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>🏯 {rule.name} ランクルール判定</h3>
         <div style={{ fontSize: 10, color: "#9a8e7e", marginBottom: 12 }}>
-          稼働率（{(rule.rooms || []).length}タイプ計 ÷ {rule.capacity}室）× リードタイム（{cur.importDate} 取込基準）× 平日／休前日／特日 → 推奨ランク。上げ {ups.length}日・下げ {downs.length}日・一致 {same}日。チップの(休)(特)は日区分、表示は「現在→推奨」
+          稼働率（{(rule.rooms || []).length}タイプ計 ÷ {rule.capacity}室）× リードタイム（{rrImportBase(cur.importDate) ? rrYmd(rrImportBase(cur.importDate)) : cur.importDate} 取込基準）× 平日／休前日／特日 → 推奨ランク。上げ {ups.length}日・下げ {downs.length}日・一致 {same}日。チップの(休)(特)は日区分、表示は「現在→推奨」
         </div>
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 6, color: "#c03030" }}>🔺 ランク上げ推奨（{ups.length}日）</div>
