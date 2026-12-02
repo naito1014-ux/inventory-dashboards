@@ -226,11 +226,13 @@ function normalizeRoomName(name) {
 // key・roomMatch・展開状態は記号のまま扱い、画面に出す文字だけを置き換える。
 // 設定のない施設は {} が入り、roomLabel は記号の文字列をそのまま返す（表示は従来と同一）。
 // 表示名がある室は「記号：表示名」の1行（区切りは全角コロン）。
-var ROOM_DISPLAY_NAMES = {};
+// かららこ：素泊まりプランにのみ紐づく部屋は名前の後ろに（素）を付ける（2026-12-03）
+var ROOM_DISPLAY_NAMES = {"スタンダード3F｜月白": "（素）", "スタンダード4F｜黒檀・白磁": "（素）"};
 function roomLabel(code) {
   var c = code == null ? "" : String(code);
   var dn = ROOM_DISPLAY_NAMES[c.trim()];
   if (!dn) return code;
+  if (dn.charAt(0) === "（") return c.trim() + dn;
   return c.trim() + "：" + dn;
 }
 function roomMatch(name1, name2) {
