@@ -710,7 +710,56 @@ var SNAP_FLAT_MAX = 10;
 var SNAP_WEEK_TOL = 3; // 「1週前」は最新の7日前±3日以内で最も近い取込
 
 // 前年同日対比の参照先: 選択中の取込日の52週前から±10日以内で最も近い前年（または過去データ）のスナップショット
+// 過去データ（MM/DD キー）を YYYY-MM-DD キーに直す（2026-12-03）
+// 日付は取込日から時系列に並んでいるので、月が戻ったところで年を1つ進める
+var _isoCache = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+function snapToIso(s) {
+  if (!s || !s.dates || !s.dates.length) return s;
+  var first = String(s.dates[0]);
+  if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(first)) return s;
+  if (_isoCache && _isoCache.has(s)) return _isoCache.get(s);
+  var y = parseInt(String(s.importDate || "").slice(0, 4)) || s.year;
+  var map = {}, prevM = 0;
+  s.dates.forEach(function(k) {
+    var m = String(k).match(/^(\d{1,2})\/(\d{1,2})$/);
+    if (!m) return;
+    var mo = parseInt(m[1]), da = parseInt(m[2]);
+    if (prevM && mo < prevM) y++;
+    prevM = mo;
+    map[k] = y + "-" + String(mo).padStart(2, "0") + "-" + String(da).padStart(2, "0");
+  });
+  function rk(o) {
+    if (!o || typeof o !== "object" || Array.isArray(o)) return o;
+    var keys = Object.keys(o);
+    if (!keys.some(function(k) { return map[k]; })) return o;
+    var n = {};
+    keys.forEach(function(k) { n[map[k] || k] = o[k]; });
+    return n;
+  }
+  function ra(a) { return Array.isArray(a) ? a.map(function(k) { return map[k] || k; }) : a; }
+  var out = Object.assign({}, s, {
+    dates: ra(s.dates), totRem: rk(s.totRem), totSold: rk(s.totSold), dateFormat: "YYYY-MM-DD",
+    rooms: (s.rooms || []).map(function(r) { var n = Object.assign({}, r); Object.keys(n).forEach(function(k) { n[k] = Array.isArray(n[k]) ? ra(n[k]) : rk(n[k]); }); return n; }),
+    priceEntries: (s.priceEntries || []).map(function(e) {
+      var n = Object.assign({}, e);
+      Object.keys(n).forEach(function(k) {
+        if (k === "prices" && n.prices) { var p = {}; Object.keys(n.prices).forEach(function(pp) { p[pp] = rk(n.prices[pp]); }); n.prices = p; }
+        else n[k] = Array.isArray(n[k]) ? ra(n[k]) : rk(n[k]);
+      });
+      return n;
+    })
+  });
+  if (_isoCache) _isoCache.set(s, out);
+  return out;
+}
+
 function findYoySnap(cur, allSnaps) {
+  var r = findYoySnapRaw(cur, allSnaps);
+  if (r && cur && cur.dates && /^\d{4}-/.test(String(cur.dates[0] || ""))) return snapToIso(r);
+  return r;
+}
+
+function findYoySnapRaw(cur, allSnaps) {
   if (!cur) return null;
   var curImport = new Date(cur.importDate);
   var target52w = new Date(curImport.getTime() - 52 * 7 * 24 * 60 * 60 * 1000);
