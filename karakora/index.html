@@ -104,7 +104,8 @@ var GoogleSheetsStorage = (function() {
       var snaps = data.snapshots || [];
       // 同じIDが2回返ることがある（大きなスナップショットの保存時）。IDで1件にまとめる（2026-12-03）
       var seenIds = {};
-      snaps = snaps.filter(function(s) { var k = String(s.id); if (seenIds[k]) return false; seenIds[k] = true; return true; });
+      // 後から保存した方（配列の後ろ）を残す
+      snaps = snaps.slice().reverse().filter(function(s) { var k = String(s.id); if (seenIds[k]) return false; seenIds[k] = true; return true; }).reverse();
       // スナップショット内で室タイプ・料金グループが中身ごと重複していたら1件にまとめる（2026-12-03）
       var uniqRows = function(a) { if (!Array.isArray(a)) return a; var m = {}; return a.filter(function(x) { var k = JSON.stringify(x); if (m[k]) return false; m[k] = true; return true; }); };
       snaps.forEach(function(s) { s.rooms = uniqRows(s.rooms); s.priceEntries = uniqRows(s.priceEntries); });
@@ -1697,10 +1698,13 @@ function RateTab(props) {
     var yoyEntryRows = [];
     entries.forEach(function(entry) {
       var yoyEntry = yoyPrice.find(function(e) { return roomMatch(e.roomType, entry.roomType) && planMatch(e.plan, entry.plan); });
+      // 過去データ（在庫レート表の「料金ランク」）は施設共通のランク1行だけなので、全プランの前年ランクとして使う（2026-12-03）
+      if (!yoyEntry && yoySnap.isLegacy) yoyEntry = yoyPrice.find(function(e) { return String(e.plan || "").indexOf("料金ランク") >= 0; });
       if (!yoyEntry) return;
       var dates = entry.dates || [];
       var entryRank = entry.rank || {};
       var entryPrices = entry.prices || {};
+      var rankNum = function(v) { var m = String(v || "").match(/(\d+)\s*$/); return m ? m[1] : String(v || ""); };
 
       // Rank comparison row
       yoyEntryRows.push(
@@ -1711,9 +1715,10 @@ function RateTab(props) {
             var yoyD = getYoyDate(d);
             var curr = entryRank[d] || "";
             var prev = yoyD && yoyEntry.rank ? (yoyEntry.rank[yoyD] || "") : "";
-            var changed = curr && prev && curr !== prev;
-            return <td key={d} style={cellTd({ fontSize: 9, color: changed ? "#b07828" : "#9a8e7e" })}>
-              {prev ? (changed ? prev + "→" + curr : curr) : curr || "-"}
+            var changed = curr && prev && rankNum(curr) !== rankNum(prev);
+            var up = changed && parseInt(rankNum(curr)) > parseInt(rankNum(prev));
+            return <td key={d} style={cellTd({ fontSize: 9, fontWeight: changed ? 700 : 400, color: changed ? (up ? "#c03030" : "#2d7a2d") : "#9a8e7e" })}>
+              {prev ? (changed ? rankNum(prev) + "→" + rankNum(curr) : rankNum(curr)) : curr || "-"}
             </td>;
           })}
         </tr>
