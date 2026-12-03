@@ -105,6 +105,9 @@ var GoogleSheetsStorage = (function() {
       // 同じIDが2回返ることがある（大きなスナップショットの保存時）。IDで1件にまとめる（2026-12-03）
       var seenIds = {};
       snaps = snaps.filter(function(s) { var k = String(s.id); if (seenIds[k]) return false; seenIds[k] = true; return true; });
+      // スナップショット内で室タイプ・料金グループが中身ごと重複していたら1件にまとめる（2026-12-03）
+      var uniqRows = function(a) { if (!Array.isArray(a)) return a; var m = {}; return a.filter(function(x) { var k = JSON.stringify(x); if (m[k]) return false; m[k] = true; return true; }); };
+      snaps.forEach(function(s) { s.rooms = uniqRows(s.rooms); s.priceEntries = uniqRows(s.priceEntries); });
       var value = JSON.stringify(snaps);
       cache[key] = value;
       return { key: key, value: value };
