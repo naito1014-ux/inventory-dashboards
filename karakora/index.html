@@ -103,12 +103,26 @@ var GoogleSheetsStorage = (function() {
       var data = await apiGetWithRetry('getAllFull');
       var snaps = data.snapshots || [];
       // 同じIDが2回返ることがある（大きなスナップショットの保存時）。IDで1件にまとめる（2026-12-03）
-      var seenIds = {};
-      // 後から保存した方（配列の後ろ）を残す
-      snaps = snaps.slice().reverse().filter(function(s) { var k = String(s.id); if (seenIds[k]) return false; seenIds[k] = true; return true; }).reverse();
+      // 表示側の対処なので GAS の重複は残る。隠れて気づかなくならないよう、併合したら console.warn を出す
+      // （整理は dedupe_snapshots.py。同一IDの行は deleteSnapshot で消さないこと）
+      // 後から保存した方（配列の後ろ）を残す。重複はGAS投入のタイムアウト再送で生まれ、後の方が内容が揃っているため
+      var seenIds = {}, dupIds = [];
+      snaps = snaps.slice().reverse().filter(function(s) {
+        var k = String(s.id);
+        if (seenIds[k]) { dupIds.push(k + " " + (s.importDate || "") + (JSON.stringify(s) === seenIds[k] ? "" : " ※内容違い・最後を採用")); return false; }
+        seenIds[k] = JSON.stringify(s); return true;
+      }).reverse();
+      if (dupIds.length) console.warn("[在庫] 同じIDのスナップショットを併合（GAS側に重複が残っています） " + dupIds.length + "件:\n" + dupIds.join("\n"));
       // スナップショット内で室タイプ・料金グループが中身ごと重複していたら1件にまとめる（2026-12-03）
       var uniqRows = function(a) { if (!Array.isArray(a)) return a; var m = {}; return a.filter(function(x) { var k = JSON.stringify(x); if (m[k]) return false; m[k] = true; return true; }); };
-      snaps.forEach(function(s) { s.rooms = uniqRows(s.rooms); s.priceEntries = uniqRows(s.priceEntries); });
+      var dupRows = [];
+      snaps.forEach(function(s) {
+        var r0 = (s.rooms || []).length, p0 = (s.priceEntries || []).length;
+        s.rooms = uniqRows(s.rooms); s.priceEntries = uniqRows(s.priceEntries);
+        var r1 = (s.rooms || []).length, p1 = (s.priceEntries || []).length;
+        if (r0 !== r1 || p0 !== p1) dupRows.push(s.id + " " + (s.importDate || "") + " 室タイプ " + r0 + "→" + r1 + " / 料金グループ " + p0 + "→" + p1);
+      });
+      if (dupRows.length) console.warn("[在庫] スナップショット内の重複行を併合（GAS側に重複が残っています） " + dupRows.length + "件:\n" + dupRows.join("\n"));
       var value = JSON.stringify(snaps);
       cache[key] = value;
       return { key: key, value: value };
@@ -233,14 +247,20 @@ function normalizeRoomName(name) {
 // key・roomMatch・展開状態は記号のまま扱い、画面に出す文字だけを置き換える。
 // 設定のない施設は {} が入り、roomLabel は記号の文字列をそのまま返す（表示は従来と同一）。
 // 表示名がある室は「記号：表示名」の1行（区切りは全角コロン）。
-// かららこ：素泊まりプランにのみ紐づく部屋は名前の後ろに（素）を付ける（2026-12-03）
-var ROOM_DISPLAY_NAMES = {"スタンダード3F｜月白": "（素）", "スタンダード4F｜黒檀・白磁": "（素）"};
+var ROOM_DISPLAY_NAMES = {};
+// 室名の後ろにそのまま付ける文字（configs/<key>.json の room_label_suffix）。
+// 例: かららこの素泊まり専用2室に「（素）」→「スタンダード3F｜月白（素）」。区切りは入れない。
+// 設定のない施設は {}（表示は従来と同一）。表示名と両方ある室は「記号：表示名（素）」になる。
+var ROOM_LABEL_SUFFIX = {
+  "スタンダード3F｜月白": "（素）",
+  "スタンダード4F｜黒檀・白磁": "（素）"
+};
 function roomLabel(code) {
   var c = code == null ? "" : String(code);
   var dn = ROOM_DISPLAY_NAMES[c.trim()];
-  if (!dn) return code;
-  if (dn.charAt(0) === "（") return c.trim() + dn;
-  return c.trim() + "：" + dn;
+  var sx = ROOM_LABEL_SUFFIX[c.trim()];
+  if (!dn && !sx) return code;
+  return c.trim() + (dn ? "：" + dn : "") + (sx || "");
 }
 function roomMatch(name1, name2) {
   return normalizeRoomName(name1) === normalizeRoomName(name2);
@@ -1704,7 +1724,10 @@ function RateTab(props) {
       var dates = entry.dates || [];
       var entryRank = entry.rank || {};
       var entryPrices = entry.prices || {};
-      var rankNum = function(v) { var m = String(v || "").match(/(\d+)\s*$/); return m ? m[1] : String(v || ""); };
+      // ランクの比較は数字で行う（2026-12-03）。英字の並びは施設で向きが逆（翔峰・朱白はAが高い）で、
+      // 同じ英字でも時期で数字が変わるが、数字は全施設で料金と同じ向き。表示はTL入力に使うのでフルのまま。
+      // 「英字+数字」「数字のみ」以外（丸の内の '26E など）は数字を取り出さず文字列で比べ、方向の色は付けない
+      var rankNum = function(v) { var m = String(v || "").trim().match(/^[A-Za-z]*(\d+)$/); return m ? parseInt(m[1], 10) : null; };
 
       // Rank comparison row
       yoyEntryRows.push(
@@ -1715,10 +1738,12 @@ function RateTab(props) {
             var yoyD = getYoyDate(d);
             var curr = entryRank[d] || "";
             var prev = yoyD && yoyEntry.rank ? (yoyEntry.rank[yoyD] || "") : "";
-            var changed = curr && prev && rankNum(curr) !== rankNum(prev);
-            var up = changed && parseInt(rankNum(curr)) > parseInt(rankNum(prev));
-            return <td key={d} style={cellTd({ fontSize: 9, fontWeight: changed ? 700 : 400, color: changed ? (up ? "#c03030" : "#2d7a2d") : "#9a8e7e" })}>
-              {prev ? (changed ? rankNum(prev) + "→" + rankNum(curr) : rankNum(curr)) : curr || "-"}
+            var nc = rankNum(curr), np = rankNum(prev), numeric = nc !== null && np !== null;
+            var changed = !!(curr && prev) && (numeric ? nc !== np : String(curr).trim() !== String(prev).trim());
+            // 上昇=赤・下降=緑（ランク上げ推奨・スナップショット比較と同じ）。数字で比べられないときは方向なし（従来の橙）
+            var color = !changed ? "#9a8e7e" : !numeric ? "#b07828" : nc > np ? "#c03030" : "#2d7a2d";
+            return <td key={d} style={cellTd({ fontSize: 9, fontWeight: changed ? 700 : 400, color: color })}>
+              {prev ? (changed ? prev + "→" + curr : curr) : curr || "-"}
             </td>;
           })}
         </tr>
@@ -1741,7 +1766,8 @@ function RateTab(props) {
               var yoyP = yoyD ? (yoyPrices[yoyD] || 0) : 0;
               if (!curP || !yoyP) return <td key={d} style={cellTd({ fontSize: 9, color: "#c9c0b3" })}>-</td>;
               var diff = curP - yoyP;
-              var color = diff > 0 ? "#2d7a2d" : diff < 0 ? "#c03030" : "#9a8e7e";
+              // 価格の上昇=赤・下降=緑（ランク行・ランク上げ推奨と同じ。2026-12-03 に緑/赤から反転）。販売数の増減（在庫タブ）は増=緑のまま
+              var color = diff > 0 ? "#c03030" : diff < 0 ? "#2d7a2d" : "#9a8e7e";
               var text = diff > 0 ? "+" + diff.toLocaleString() : diff < 0 ? diff.toLocaleString() : "·";
               return <td key={d} style={cellTd({ fontSize: 9, fontWeight: diff !== 0 ? 600 : 400, color: color })}>{text}</td>;
             })}
