@@ -1730,6 +1730,7 @@ function RateTab(props) {
         var hasVal = Object.values(curPrices).some(function(v) { return v > 0; });
         if (!hasVal) return;
         var yoyPrices = yoyEntry.prices ? (yoyEntry.prices[persons] || {}) : {};
+        if (!Object.values(yoyPrices).some(function(v) { return v > 0; })) return; // 前年の金額がない（過去データはランクのみ）なら差額行は出さない
         yoyEntryRows.push(
           <tr key={entry.roomType + "-" + entry.plan + "-" + persons}>
             <td style={stickyTd({ fontSize: 9, color: "#b07828", paddingLeft: 12, background: "#f5f1ea" })}></td>
