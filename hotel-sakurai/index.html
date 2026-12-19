@@ -324,6 +324,21 @@ const ensureDateFormat = function(s) {
   return s;
 };
 
+// ═══ 毎日取込の最新値（テスト運用・rank_rules.json に latest_json がある施設だけ） ═══
+// 週次スナップショット（GAS）には混ぜない。ランクルール判定カードだけが、週次の最新より新しいときに使う。
+var RR_LATEST_CACHE = null;
+function useLatestDaily() {
+  const [d, setD] = useState(RR_LATEST_CACHE);
+  useEffect(function() {
+    if (!RANK_RULES || !RANK_RULES.latest_json || RR_LATEST_CACHE) return;
+    fetch(RANK_RULES.latest_json + "?t=" + Date.now(), { cache: "no-store" })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(s) { if (s && s.importDate && s.dates && s.rooms) { ensureDateFormat(s); s.isDailyLatest = true; RR_LATEST_CACHE = s; setD(s); } })
+      .catch(function() {});
+  }, []);
+  return d;
+}
+
 // ═══ ランクルール（部屋グループ別の推奨ランク） ═══
 // 施設ごとの rank_rules.json を generate_inventory.py が埋め込む。無い施設は null で、関連表示は出ない。
 // 判定: 稼働率（グループ販売室数 ÷ capacity）× リードタイム（取込日→宿泊日）× 日区分（平日／休前日／特日）→ 推奨ランク
@@ -1961,10 +1976,19 @@ function SummaryTab(props) {
   var roomRank = cur.rooms.filter(function(r) { return Object.values(r.rem).some(function(v) { return v !== 0 && v !== "止"; }) || Object.values(r.sold).some(function(v) { return v !== 0; }); }).map(function(r) { var sold = 0, rem = 0; dates.forEach(function(d) { if (typeof r.rem[d] === "number") rem += r.rem[d]; sold += r.sold[d] || 0; }); return { name: r.name, occ: occRate(sold, rem) || 0 }; }).sort(function(a, b) { return b.occ - a.occ; });
   var rateUp = dates.filter(function(d) { var r = occRate(cur.totSold[d], cur.totRem[d]); return r !== null && r >= 85; });
   var rateDown = dates.filter(function(d) { var r = occRate(cur.totSold[d], cur.totRem[d]); return r !== null && r < 40 && r > 0; });
+  // 毎日取込（latest.json）が、表示中＝週次の最新スナップショットより新しければ、判定カードだけそれを使う
+  var daily = useLatestDaily();
+  var newestWeekly = null;
+  (snaps || []).forEach(function(s) { if (!s.isLegacy && (!newestWeekly || s.importDate > newestWeekly.importDate)) newestWeekly = s; });
+  var useDaily = !!(daily && newestWeekly && cur.importDate === newestWeekly.importDate && String(daily.importDate) > String(cur.importDate));
+  var rrCur = useDaily ? daily : cur;
   var rrCards = ((RANK_RULES && RANK_RULES.rules) || []).map(function(rule) {
     // key に取込を含める → 取込を切り替えるとチェック状態がリセットされる
-    return <RankRuleCard key={"rr-" + rule.name + "-" + (cur.id || cur.importDate)} rule={rule} cur={cur} />;
+    return <RankRuleCard key={"rr-" + rule.name + "-" + (rrCur.id || rrCur.importDate)} rule={rule} cur={rrCur} />;
   });
+  if (rrCards.length && useDaily) {
+    rrCards.unshift(<div key="rr-daily-note" style={{ fontSize: 11, color: "#8b6914", marginBottom: 6 }}>※ 判定は毎日取込（{snapYmd(daily)}）の最新値です。ほかの表示・比較は週次（{snapYmd(cur)}）のままです。</div>);
+  }
   return (
     <div className="grid">
       <div className="card">
